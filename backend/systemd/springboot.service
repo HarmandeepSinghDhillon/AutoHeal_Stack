@@ -1,0 +1,18 @@
+[Unit]
+Description=Java Spring Boot Cloud Telemetry API
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/app
+ExecStart=/usr/bin/java -Xms128m -Xmx256m -jar /opt/app/app.jar
+SuccessExitStatus=143
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=springboot-app
+
+[Install]
+WantedBy=multi-user.target

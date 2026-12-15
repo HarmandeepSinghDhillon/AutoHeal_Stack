@@ -1,0 +1,2 @@
+com\cloudstack\api\CloudStackApplication.class
+com\cloudstack\api\controller\StatusController.class

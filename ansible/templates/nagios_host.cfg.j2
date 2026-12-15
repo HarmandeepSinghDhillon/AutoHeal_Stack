@@ -1,0 +1,59 @@
+define host {
+    use                     linux-server
+    host_name               web-app-node
+    alias                   Web Application &amp; API Host (Node 2)
+    address                 {{ hostvars['web-app-node']['private_ip'] }}
+    max_check_attempts      3
+    check_period            24x7
+    notification_interval   30
+    notification_period     24x7
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     PING Connectivity
+    check_command           check_ping!100.0,20%!500.0,60%
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Frontend - Nginx Web UI (Port 80)
+    check_command           check_http!-p 80
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Backend - Spring Boot /api/health
+    check_command           check_http!-p 80 -u /api/health -s "UP"
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Telemetry - CPU Load
+    check_command           check_nrpe!check_load
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Telemetry - Root Disk Usage
+    check_command           check_nrpe!check_disk
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Process - Spring Boot JVM Service
+    check_command           check_nrpe!check_springboot
+}
+
+define service {
+    use                     generic-service
+    host_name               web-app-node
+    service_description     Process - Puppet Agent Daemon
+    check_command           check_nrpe!check_puppet
+}

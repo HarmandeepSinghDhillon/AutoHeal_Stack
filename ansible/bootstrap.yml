@@ -1,0 +1,347 @@
+---
+# ==============================================================================
+# AutoHeal Stack - End-to-End Ansible Bootstrap Playbook
+# Provisions Puppet Server, Nagios Core, Nginx, Java 17, and Puppet Agent
+# ==============================================================================
+
+- name: Phase 1 - Universal Node Preparation & Swap Setup
+  hosts: stack
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Wait for cloud instances to fully boot
+      ansible.builtin.wait_for_connection:
+        timeout: 180
+
+    - name: Check if swapfile exists
+      ansible.builtin.stat:
+        path: /swapfile
+      register: swap_stat
+
+    - name: Create 2GB Swap space (Prevents OOM on Free Tier t3.micro/t2.micro)
+      ansible.builtin.command: "{{ item }}"
+      with_items:
+        - "fallocate -l 2G /swapfile"
+        - "chmod 600 /swapfile"
+        - "mkswap /swapfile"
+        - "swapon /swapfile"
+      when: not swap_stat.stat.exists
+
+    - name: Persist swapfile in /etc/fstab
+      ansible.builtin.mount:
+        name: none
+        src: /swapfile
+        fstype: swap
+        opts: sw
+        state: present
+
+    - name: Update apt cache and install core utilities
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+        name:
+          - curl
+          - wget
+          - gnupg
+          - software-properties-common
+          - net-tools
+          - htop
+          - unzip
+          - jq
+          - ufw
+        state: present
+
+# ==============================================================================
+# Node 1: Control & Monitor Host (Puppet Server + Nagios Core)
+# ==============================================================================
+- name: Phase 2 - Configure Puppet Server & Nagios Core on Node 1
+  hosts: control_nodes
+  become: true
+  tasks:
+    - name: Set hostname to control-monitor-node
+      ansible.builtin.hostname:
+        name: control-monitor-node
+
+    - name: Ensure hosts entries exist for both cluster nodes
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        block: |
+          127.0.0.1 localhost control-monitor-node puppet
+          {{ private_ip }} control-monitor-node puppet
+          {{ hostvars['web-app-node']['private_ip'] }} web-app-node
+
+    - name: Download Puppet 8 Release repository deb
+      ansible.builtin.get_url:
+        url: https://apt.puppet.com/puppet8-release-noble.deb
+        dest: /tmp/puppet8-release-noble.deb
+        mode: '0644'
+
+    - name: Install Puppet 8 Release package
+      ansible.builtin.apt:
+        deb: /tmp/puppet8-release-noble.deb
+
+    - name: Update apt cache with Puppet repo
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Install Puppet Server and Apache/PHP/Nagios dependencies
+      ansible.builtin.apt:
+        name:
+          - puppetserver
+          - apache2
+          - apache2-utils
+          - php
+          - libapache2-mod-php
+          - nagios4
+          - nagios-plugins
+          - nagios-nrpe-plugin
+        state: present
+
+    - name: Optimize Puppet Server JVM memory for Free Tier (512MB)
+      ansible.builtin.lineinfile:
+        path: /etc/default/puppetserver
+        regexp: '^JAVA_ARGS='
+        line: 'JAVA_ARGS="-Xms512m -Xmx512m -Djruby.logger.class=com.puppetlabs.jruby_utils.jruby.Slf4jLogger"'
+
+    - name: Configure Puppet Master settings in puppet.conf
+      ansible.builtin.blockinfile:
+        path: /etc/puppetlabs/puppet/puppet.conf
+        block: |
+          [master]
+          vardir = /opt/puppetlabs/server/data/puppetserver
+          logdir = /var/log/puppetlabs/puppetserver
+          rundir = /var/run/puppetlabs/puppetserver
+          pidfile = /var/run/puppetlabs/puppetserver/puppetserver.pid
+          codedir = /etc/puppetlabs/code
+          autosign = true
+
+    - name: Enable automatic CSR signing for demo agents
+      ansible.builtin.copy:
+        content: "*\n"
+        dest: /etc/puppetlabs/puppet/autosign.conf
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Start and enable Puppet Server service
+      ansible.builtin.systemd:
+        name: puppetserver
+        state: started
+        enabled: true
+
+    - name: Deploy Puppet manifests directory
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      with_items:
+        - /etc/puppetlabs/code/environments/production/manifests
+        - /etc/puppetlabs/code/environments/production/files
+
+    - name: Copy Puppet site.pp manifest
+      ansible.builtin.copy:
+        src: ../puppet/manifests/site.pp
+        dest: /etc/puppetlabs/code/environments/production/manifests/site.pp
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Copy supporting files to Puppet fileserver directory
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+      with_items:
+        - { src: '../puppet/files/nginx-default.conf', dest: '/etc/puppetlabs/code/environments/production/files/nginx-default.conf' }
+        - { src: '../puppet/files/springboot.service', dest: '/etc/puppetlabs/code/environments/production/files/springboot.service' }
+
+    # Nagios Core Configuration
+    - name: Enable Apache CGI and rewrite modules
+      community.general.apache2_module:
+        name: "{{ item }}"
+        state: present
+      with_items:
+        - cgi
+        - rewrite
+      notify: Restart Apache
+
+    - name: Set Nagios admin web credentials (nagiosadmin / Devops@12345)
+      ansible.builtin.command: htpasswd -b -c /etc/nagios4/htpasswd.users nagiosadmin Devops@12345
+      no_log: true
+
+    - name: Configure check_nrpe command in Nagios
+      ansible.builtin.blockinfile:
+        path: /etc/nagios4/conf.d/commands.cfg
+        block: |
+          define command {
+              command_name    check_nrpe
+              command_line    /usr/lib/nagios/plugins/check_nrpe -H $HOSTADDRESS$ -c $ARG1$
+          }
+
+    - name: Deploy Nagios monitoring configuration for web-app-node
+      ansible.builtin.template:
+        src: templates/nagios_host.cfg.j2
+        dest: /etc/nagios4/conf.d/web-app-node.cfg
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart Nagios
+
+    - name: Ensure Nagios and Apache are running and enabled
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      with_items:
+        - apache2
+        - nagios4
+
+  handlers:
+    - name: Restart Apache
+      ansible.builtin.systemd:
+        name: apache2
+        state: restarted
+
+    - name: Restart Nagios
+      ansible.builtin.systemd:
+        name: nagios4
+        state: restarted
+
+# ==============================================================================
+# Node 2: Web & Application Host (Spring Boot + React + Puppet Agent + NRPE)
+# ==============================================================================
+- name: Phase 3 - Configure Web App Node with Java, Nginx, Puppet Agent & NRPE
+  hosts: app_nodes
+  become: true
+  tasks:
+    - name: Set hostname to web-app-node
+      ansible.builtin.hostname:
+        name: web-app-node
+
+    - name: Map puppet master hostname to Node 1 private IP
+      ansible.builtin.blockinfile:
+        path: /etc/hosts
+        block: |
+          127.0.0.1 localhost web-app-node
+          {{ hostvars['control-monitor-node']['private_ip'] }} control-monitor-node puppet
+          {{ private_ip }} web-app-node
+
+    - name: Download Puppet 8 Release repository deb
+      ansible.builtin.get_url:
+        url: https://apt.puppet.com/puppet8-release-noble.deb
+        dest: /tmp/puppet8-release-noble.deb
+        mode: '0644'
+
+    - name: Install Puppet 8 Release package
+      ansible.builtin.apt:
+        deb: /tmp/puppet8-release-noble.deb
+
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+
+    - name: Install Java 17, Nginx, Nagios NRPE, and Puppet Agent
+      ansible.builtin.apt:
+        name:
+          - openjdk-17-jre-headless
+          - nginx
+          - nagios-nrpe-server
+          - nagios-plugins
+          - nagios-plugins-basic
+          - puppet-agent
+        state: present
+
+    - name: Configure Puppet Agent in /etc/puppetlabs/puppet/puppet.conf
+      ansible.builtin.template:
+        src: templates/puppet.conf.j2
+        dest: /etc/puppetlabs/puppet/puppet.conf
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Configure Nagios NRPE Agent daemon
+      ansible.builtin.template:
+        src: templates/nrpe.cfg.j2
+        dest: /etc/nagios/nrpe.cfg
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart NRPE
+
+    - name: Create application directory /opt/app
+      ansible.builtin.file:
+        path: /opt/app
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: '0755'
+
+    - name: Deploy Spring Boot application JAR artifact
+      ansible.builtin.copy:
+        src: ../backend/target/app.jar
+        dest: /opt/app/app.jar
+        owner: ubuntu
+        group: ubuntu
+        mode: '0755'
+      ignore_errors: true
+
+    - name: Deploy Spring Boot systemd service file
+      ansible.builtin.copy:
+        src: ../backend/systemd/springboot.service
+        dest: /etc/systemd/system/springboot.service
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Deploy React frontend static build to /var/www/html
+      ansible.builtin.copy:
+        src: ../frontend/dist/
+        dest: /var/www/html/
+        owner: www-data
+        group: www-data
+        mode: '0755'
+      ignore_errors: true
+
+    - name: Deploy Nginx reverse-proxy configuration
+      ansible.builtin.copy:
+        src: ../puppet/files/nginx-default.conf
+        dest: /etc/nginx/sites-available/default
+        owner: root
+        group: root
+        mode: '0644'
+      notify: Restart Nginx
+
+    - name: Reload systemd daemon
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Enable and start springboot, nginx, nrpe, and puppet services
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      with_items:
+        - nginx
+        - nagios-nrpe-server
+        - puppet
+
+    - name: Run initial Puppet Agent convergence to sign certificate and lock state
+      ansible.builtin.command: /opt/puppetlabs/bin/puppet agent -t
+      register: puppet_run
+      failed_when: puppet_run.rc not in [0, 2]
+      changed_when: puppet_run.rc == 2
+
+  handlers:
+    - name: Restart NRPE
+      ansible.builtin.systemd:
+        name: nagios-nrpe-server
+        state: restarted
+
+    - name: Restart Nginx
+      ansible.builtin.systemd:
+        name: nginx
+        state: restarted
