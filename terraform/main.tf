@@ -37,7 +37,7 @@ resource "aws_vpc" "main" {
 }
 
 # 2. Internet Gateway
-resource "aws_gateway" "igw" {
+resource "aws_internet_gateway" "igw" {
   vpc_id = aws_vpc.main.id
 
   tags = {
@@ -63,7 +63,7 @@ resource "aws_route_table" "public" {
 
   route {
     cidr_block = "0.0.0.0/0"
-    gateway_id = aws_gateway.igw.id
+    gateway_id = aws_internet_gateway.igw.id
   }
 
   tags = {
