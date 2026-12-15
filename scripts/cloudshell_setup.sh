@@ -23,10 +23,15 @@ else
     echo "Terraform already installed."
 fi
 
-echo "=== [3/4] Installing Ansible via pip ==="
+echo "=== [3/4] Installing Ansible ==="
 if ! command -v ansible &> /dev/null; then
-    pip3 install --quiet --upgrade pip
-    pip3 install --quiet ansible
+    if command -v apt-get &> /dev/null; then
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq ansible unzip curl
+    else
+        pip3 install --quiet --upgrade pip
+        pip3 install --quiet ansible
+    fi
     echo "Ansible installed: $(ansible --version | head -n 1)"
 else
     echo "Ansible already installed."

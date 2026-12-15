@@ -84,6 +84,28 @@
       ansible.builtin.apt:
         update_cache: true
 
+    - name: Ensure puppet system group and user exist before puppetserver install
+      ansible.builtin.group:
+        name: puppet
+        system: true
+        state: present
+
+    - name: Ensure puppet system user exists
+      ansible.builtin.user:
+        name: puppet
+        group: puppet
+        system: true
+        home: /var/lib/puppet
+        shell: /usr/sbin/nologin
+        create_home: false
+        state: present
+
+    - name: Ensure /usr/share/puppet/modules exists for Ubuntu puppet-module packages
+      ansible.builtin.file:
+        path: /usr/share/puppet/modules
+        state: directory
+        mode: '0755'
+
     - name: Install Puppet Server and Apache/PHP/Nagios dependencies
       ansible.builtin.apt:
         name:
@@ -122,6 +144,40 @@
         owner: root
         group: root
         mode: '0644'
+
+    - name: Add Puppetlabs Ruby vendor_ruby to puppetserver ruby-load-path
+      ansible.builtin.replace:
+        path: /etc/puppet/puppetserver/conf.d/puppetserver.conf
+        regexp: 'ruby-load-path: \[/usr/lib/puppetserver/ruby/vendor_ruby\]'
+        replace: 'ruby-load-path: [/usr/lib/puppetserver/ruby/vendor_ruby, /opt/puppetlabs/puppet/lib/ruby/vendor_ruby]'
+
+    - name: Ensure Puppet Server runtime and CA directories exist with puppet ownership
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: puppet
+        group: puppet
+        recurse: true
+      with_items:
+        - /etc/puppet/ssl
+        - /etc/puppet/puppetserver/ca
+        - /var/lib/puppet
+        - /var/log/puppetserver
+        - /var/log/puppet
+        - /var/cache/puppet
+        - /var/run/puppetserver
+        - /etc/puppetlabs
+        - /opt/puppetlabs/server/data/puppetserver
+
+    - name: Link /etc/puppet/code and autosign.conf to /etc/puppetlabs paths
+      ansible.builtin.shell: |
+        mkdir -p /etc/puppetlabs/code/environments/production/manifests /etc/puppetlabs/code/environments/production/files
+        chown -R puppet:puppet /etc/puppetlabs
+        if [ ! -L /etc/puppet/code ]; then
+          rm -rf /etc/puppet/code
+          ln -s /etc/puppetlabs/code /etc/puppet/code
+        fi
+        ln -sf /etc/puppetlabs/puppet/autosign.conf /etc/puppet/autosign.conf
 
     - name: Start and enable Puppet Server service
       ansible.builtin.systemd:
