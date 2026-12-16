@@ -30,7 +30,7 @@ API_RES=$(curl -s "http://$WEB_IP/api/health")
 echo "      API Response: $API_RES"
 
 echo "[3/4] Checking Node 1 Nagios Core Web Portal (80/nagios)..."
-NAGIOS_CODE=$(curl -s -o /dev/null -w "%{http_code}" -u nagiosadmin:Devops@12345 "http://$CONTROL_IP/nagios/")
+NAGIOS_CODE=$(curl -sL -o /dev/null -w "%{http_code}" -u nagiosadmin:Devops@12345 "http://$CONTROL_IP/nagios/")
 echo "      Nagios Portal HTTP Code: $NAGIOS_CODE (200 = Success)"
 
 echo "[4/4] Free Tier Memory Check on Node 2..."

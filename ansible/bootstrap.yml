@@ -229,6 +229,41 @@
       ansible.builtin.command: htpasswd -b -c /etc/nagios4/htpasswd.users nagiosadmin Devops@12345
       no_log: true
 
+    - name: Configure Apache2 for Nagios4 (/nagios4 and /nagios redirect with Basic Auth)
+      ansible.builtin.copy:
+        dest: /etc/apache2/conf-available/nagios4-cgi.conf
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          ScriptAlias /cgi-bin/nagios4 /usr/lib/cgi-bin/nagios4
+          ScriptAlias /nagios4/cgi-bin /usr/lib/cgi-bin/nagios4
+          Alias /nagios4/stylesheets /etc/nagios4/stylesheets
+          Alias /nagios4 /usr/share/nagios4/htdocs
+
+          RedirectMatch 301 ^/nagios/?$ /nagios4/
+
+          <DirectoryMatch (/usr/share/nagios4/htdocs|/usr/lib/cgi-bin/nagios4|/etc/nagios4/stylesheets)>
+              Options FollowSymLinks
+              DirectoryIndex index.php index.html
+              AllowOverride AuthConfig
+              AuthName "Nagios4"
+              AuthType Basic
+              AuthUserFile /etc/nagios4/htpasswd.users
+              Require valid-user
+          </DirectoryMatch>
+
+          <Directory /usr/lib/cgi-bin/nagios4>
+              Options +ExecCGI
+          </Directory>
+      notify: Restart Apache
+
+    - name: Enable Nagios4 Apache2 configuration
+      ansible.builtin.command: a2enconf nagios4-cgi
+      register: a2enconf_nagios
+      changed_when: "'Enabling conf nagios4-cgi' in a2enconf_nagios.stdout"
+      notify: Restart Apache
+
     - name: Check if check_nrpe_1arg command is already defined
       ansible.builtin.shell: grep -rq "check_nrpe_1arg" /etc/nagios4/ /etc/nagios-plugins/config/
       register: nrpe_cmd_check
