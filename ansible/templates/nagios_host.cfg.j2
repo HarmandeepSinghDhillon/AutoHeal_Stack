@@ -34,26 +34,26 @@ define service {
     use                     generic-service
     host_name               web-app-node
     service_description     Telemetry - CPU Load
-    check_command           check_nrpe!check_load
+    check_command           check_nrpe_1arg!check_load
 }
 
 define service {
     use                     generic-service
     host_name               web-app-node
     service_description     Telemetry - Root Disk Usage
-    check_command           check_nrpe!check_disk
+    check_command           check_nrpe_1arg!check_disk
 }
 
 define service {
     use                     generic-service
     host_name               web-app-node
     service_description     Process - Spring Boot JVM Service
-    check_command           check_nrpe!check_springboot
+    check_command           check_nrpe_1arg!check_springboot
 }
 
 define service {
     use                     generic-service
     host_name               web-app-node
     service_description     Process - Puppet Agent Daemon
-    check_command           check_nrpe!check_puppet
+    check_command           check_nrpe_1arg!check_puppet
 }

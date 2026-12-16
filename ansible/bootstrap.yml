@@ -229,20 +229,20 @@
       ansible.builtin.command: htpasswd -b -c /etc/nagios4/htpasswd.users nagiosadmin Devops@12345
       no_log: true
 
-    - name: Check if check_nrpe command is already defined
-      ansible.builtin.shell: grep -rq "check_nrpe" /etc/nagios4/ /etc/nagios-plugins/config/
+    - name: Check if check_nrpe_1arg command is already defined
+      ansible.builtin.shell: grep -rq "check_nrpe_1arg" /etc/nagios4/ /etc/nagios-plugins/config/
       register: nrpe_cmd_check
       failed_when: false
       changed_when: false
 
-    - name: Configure check_nrpe command in Nagios
+    - name: Configure check_nrpe_1arg command in Nagios
       ansible.builtin.blockinfile:
         path: /etc/nagios4/conf.d/commands.cfg
         create: true
         mode: '0644'
         block: |
           define command {
-              command_name    check_nrpe
+              command_name    check_nrpe_1arg
               command_line    /usr/lib/nagios/plugins/check_nrpe -H $HOSTADDRESS$ -c $ARG1$
           }
       when: nrpe_cmd_check.rc != 0
@@ -390,6 +390,7 @@
         state: started
         enabled: true
       with_items:
+        - springboot
         - nginx
         - nagios-nrpe-server
         - puppet

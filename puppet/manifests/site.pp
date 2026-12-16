@@ -20,7 +20,7 @@ node 'web-app-node' {
     group   => 'www-data',
     mode    => '0644',
     replace => false, # Keep existing build if present, but restore if removed
-    content => @(HTML)
+    content => @(HTML),
       <!doctype html>
       <html lang="en">
       <head>
@@ -41,7 +41,7 @@ node 'web-app-node' {
         </div>
       </body>
       </html>
-      HTML
+      | HTML
     notify  => Service['nginx'],
   }
 
@@ -51,7 +51,7 @@ node 'web-app-node' {
     owner   => 'root',
     group   => 'root',
     mode    => '0644',
-    content => @(CONF)
+    content => @(CONF),
       server {
           listen 80 default_server;
           listen [::]:80 default_server;
@@ -70,7 +70,7 @@ node 'web-app-node' {
               proxy_set_header X-Real-IP $remote_addr;
           }
       }
-      CONF
+      | CONF
     notify  => Service['nginx'],
   }
 
@@ -80,7 +80,7 @@ node 'web-app-node' {
     owner   => 'root',
     group   => 'root',
     mode    => '0644',
-    content => @(SERVICE)
+    content => @(SERVICE),
       [Unit]
       Description=Java Spring Boot Cloud Telemetry API (Puppet Managed)
       After=network.target
@@ -99,7 +99,7 @@ node 'web-app-node' {
 
       [Install]
       WantedBy=multi-user.target
-      SERVICE
+      | SERVICE
     notify  => Exec['systemd-reload-springboot'],
   }
 
